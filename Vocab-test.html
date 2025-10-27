@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>単語テストアプリ（単元別）</title>
+  <style>
+    body { font-family: sans-serif; margin: 40px; background: #f5f5f5; }
+    h1 { text-align: center; }
+    textarea, input, button, select { padding: 8px; margin: 5px 0; width: 100%; max-width: 500px; }
+    .hidden { display: none; }
+    .container { max-width: 600px; margin: auto; background: white; padding: 20px; border-radius: 10px; }
+    .word-list { background: #f0f0f0; padding: 10px; border-radius: 5px; margin-top: 10px; }
+    .unit-box { background: #e3f2fd; padding: 10px; border-radius: 5px; margin-top: 10px; }
+    .link-box { background: #e8f5e9; padding: 10px; border-radius: 5px; margin-top: 10px; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>単語テストアプリ（単元別）</h1>
+
+    <!-- 教師モード -->
+    <div id="teacherArea" class="hidden">
+      <h3>教師モード：単元管理</h3>
+
+      <input type="text" id="unitName" placeholder="単元名（例：Lesson 1）">
+      <textarea id="wordInput" placeholder="1行に1つずつ入力（例：apple=りんご）"></textarea><br>
+      <button onclick="saveUnit()">💾 単元を保存</button>
+
+      <h3>登録された単元一覧</h3>
+      <div id="unitList"></div>
+
+      <h3>生徒用リンク</h3>
+      <div class="link-box">
+        <p>このURLを生徒に送ればテストだけできます👇</p>
+        <input type="text" id="studentLink" readonly>
+      </div>
+    </div>
+
+    <!-- 生徒モード -->
+    <div id="studentArea" class="hidden">
+      <h3>生徒モード：単元を選択</h3>
+      <select id="unitSelect"></select>
+      <input type="text" id="rangeInput" placeholder="出題範囲（例：1-10）">
+      <button onclick="startQuiz()">テスト開始</button>
+
+      <div id="testArea" class="hidden">
+        <h3 id="quizWord"></h3>
+        <input type="text" id="answer" placeholder="意味を入力">
+        <button onclick="checkAnswer()">答える</button>
+        <p id="result"></p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let units = {}; // { unitName: [ {word, meaning}, ... ] }
+    let currentUnit = null;
+    let quizWords = [];
+    let currentWord = null;
+
+    // 起動時にモード判定
+    window.onload = () => {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("mode") === "student") showStudentMode();
+      else showTeacherMode();
+    };
+
+    // === 教師モード ===
+    function showTeacherMode() {
+      document.getElementById("teacherArea").classList.remove("hidden");
+      loadUnits();
+      updateUnitList();
+      generateStudentLink();
+    }
+
+    // 単元保存
+    function saveUnit() {
+      const name = document.getElementById("unitName").value.trim();
+      const lines = document.getElementById("wordInput").value.trim().split("\n");
+
+      if (!name) return alert("単元名を入力してください。");
+      if (!lines[0]) return alert("単語を入力してください。");
+
+      const words = lines.map(line => {
+        const [w, m] = line.split("=").map(x => x.trim());
+        return { word: w, meaning: m };
+      });
+
+      units[name] = words;
+      localStorage.setItem("vocabUnits", JSON.stringify(units));
+      alert(`単元「${name}」を保存しました！`);
+
+      document.getElementById("unitName").value = "";
+      document.getElementById("wordInput").value = "";
+      updateUnitList();
+    }
+
+    // 単元読み込み
+    function loadUnits() {
+      const saved = localStorage.getItem("vocabUnits");
+      if (saved) units = JSON.parse(saved);
+    }
+
+    // 単元一覧表示
+    function updateUnitList() {
+      const div = document.getElementById("unitList");
+      if (Object.keys(units).length === 0) {
+        div.innerHTML = "登録された単元はありません。";
+        return;
+      }
+      div.innerHTML = Object.keys(units)
+        .map(name => `
+          <div class="unit-box">
+            <b>${name}</b>（${units[name].length}語）
+            <button onclick="deleteUnit('${name}')">削除</button><br>
+            ${units[name].map((w, i) => `${i + 1}. ${w.word} = ${w.meaning}`).join("<br>")}
+          </div>
+        `)
+        .join("");
+    }
+
+    // 単元削除
+    function deleteUnit(name) {
+      if (confirm(`単元「${name}」を削除しますか？`)) {
+        delete units[name];
+        localStorage.setItem("vocabUnits", JSON.stringify(units));
+        updateUnitList();
+      }
+    }
+
+    // 生徒用リンク生成
+    function generateStudentLink() {
+      const url = `${window.location.origin}${window.location.pathname}?mode=student`;
+      document.getElementById("studentLink").value = url;
+    }
+
+    // === 生徒モード ===
+    function showStudentMode() {
+      document.getElementById("studentArea").classList.remove("hidden");
+      loadUnits();
+
+      const select = document.getElementById("unitSelect");
+      if (Object.keys(units).length === 0) {
+        select.innerHTML = "<option>単元がありません（教師に確認）</option>";
+        return;
+      }
+
+      select.innerHTML = Object.keys(units)
+        .map(name => `<option value="${name}">${name}（${units[name].length}語）</option>`)
+        .join("");
+    }
+
+    // テスト開始
+    function startQuiz() {
+      const unitName = document.getElementById("unitSelect").value;
+      if (!units[unitName]) return alert("単元が見つかりません。");
+
+      currentUnit = units[unitName];
+      const range = document.getElementById("rangeInput").value.trim();
+      let start = 1, end = currentUnit.length;
+
+      if (range.match(/^\d+-\d+$/)) {
+        [start, end] = range.split("-").map(Number);
+      }
+
+      quizWords = currentUnit.slice(start - 1, end);
+      if (quizWords.length === 0) return alert("その範囲に単語がありません。");
+
+      document.getElementById("testArea").classList.remove("hidden");
+      nextQuestion();
+    }
+
+    // 次の問題
+    function nextQuestion() {
+      document.getElementById("result").innerText = "";
+      document.getElementById("answer").value = "";
+      currentWord = quizWords[Math.floor(Math.random() * quizWords.length)];
+      document.getElementById("quizWord").innerText = `「${currentWord.word}」の意味は？`;
+    }
+
+    // 答え合わせ
+    function checkAnswer() {
+      const ans = document.getElementById("answer").value.trim();
+      const result = document.getElementById("result");
+      if (ans === currentWord.meaning) {
+        result.innerHTML = "✅ 正解！";
+      } else {
+        result.innerHTML = `❌ 不正解。正解は「${currentWord.meaning}」`;
+      }
+      setTimeout(nextQuestion, 1200);
+    }
+  </script>
+</body>
+</html>
